@@ -141,11 +141,38 @@ class CNNPlanner(torch.nn.Module):
         n_waypoints: int = 3,
     ):
         super().__init__()
+      
 
         self.n_waypoints = n_waypoints
 
         self.register_buffer("input_mean", torch.as_tensor(INPUT_MEAN), persistent=False)
         self.register_buffer("input_std", torch.as_tensor(INPUT_STD), persistent=False)
+
+        def block(in_ch, out_ch):
+            return nn.Sequential(
+                nn.Conv2d(in_ch, out_ch, 3, stride=2, padding=1),
+                nn.BatchNorm2d(out_ch),
+                nn.ReLU(),
+                nn.Conv2d(out_ch, out_ch, 3, padding=1),
+                nn.BatchNorm2d(out_ch),
+                nn.ReLU(),
+            )
+
+        # (b, 3, 96, 128) -> (b, 256, 6, 8)
+        self.backbone = nn.Sequential(
+            block(3, 32),
+            block(32, 64),
+            block(64, 128),
+            block(128, 256),
+        )
+        self.pool = nn.AdaptiveAvgPool2d((3, 4))
+        self.head = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(256 * 3 * 4, 256),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(256, n_waypoints * 2),
+        )
 
     def forward(self, image: torch.Tensor, **kwargs) -> torch.Tensor:
         """
@@ -158,7 +185,11 @@ class CNNPlanner(torch.nn.Module):
         x = image
         x = (x - self.input_mean[None, :, None, None]) / self.input_std[None, :, None, None]
 
-        raise NotImplementedError
+        x = self.backbone(x)
+        x = self.pool(x)
+        x = self.head(x)
+
+        return x.view(x.size(0), self.n_waypoints, 2)
 
 
 MODEL_FACTORY = {
