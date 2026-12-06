@@ -69,13 +69,37 @@ class TransformerPlanner(nn.Module):
         n_track: int = 10,
         n_waypoints: int = 3,
         d_model: int = 64,
+        nhead: int = 4,
+        num_layers: int = 3,
     ):
         super().__init__()
 
         self.n_track = n_track
         self.n_waypoints = n_waypoints
 
+        # learned queries, one per output waypoint (Perceiver "latent array")
         self.query_embed = nn.Embedding(n_waypoints, d_model)
+
+        # encode each (x, y) boundary point into d_model features
+        self.input_proj = nn.Sequential(
+            nn.Linear(2, d_model),
+            nn.ReLU(),
+            nn.Linear(d_model, d_model),
+        )
+
+        # positional embedding: which point index / which side (left vs right)
+        self.pos_embed = nn.Embedding(2 * n_track, d_model)
+
+        decoder_layer = nn.TransformerDecoderLayer(
+            d_model=d_model,
+            nhead=nhead,
+            dim_feedforward=4 * d_model,
+            dropout=0.0,
+            batch_first=True,
+        )
+        self.decoder = nn.TransformerDecoder(decoder_layer, num_layers=num_layers)
+
+        self.output_head = nn.Linear(d_model, 2)
 
     def forward(
         self,
@@ -96,7 +120,19 @@ class TransformerPlanner(nn.Module):
         Returns:
             torch.Tensor: future waypoints with shape (b, n_waypoints, 2)
         """
-        raise NotImplementedError
+        b = track_left.shape[0]
+
+        # (b, 2*n_track, 2) -> (b, 2*n_track, d_model)
+        points = torch.cat([track_left, track_right], dim=1)
+        memory = self.input_proj(points) + self.pos_embed.weight[None]
+
+        # (b, n_waypoints, d_model)
+        queries = self.query_embed.weight[None].expand(b, -1, -1)
+
+        # queries attend over boundary points (cross attention)
+        out = self.decoder(tgt=queries, memory=memory)
+
+        return self.output_head(out)  # (b, n_waypoints, 2)
 
 
 class CNNPlanner(torch.nn.Module):
