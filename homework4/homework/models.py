@@ -13,6 +13,7 @@ class MLPPlanner(nn.Module):
         self,
         n_track: int = 10,
         n_waypoints: int = 3,
+        hidden_dim: int = 128,
     ):
         """
         Args:
@@ -23,6 +24,17 @@ class MLPPlanner(nn.Module):
 
         self.n_track = n_track
         self.n_waypoints = n_waypoints
+        input_dim = n_track * 2 * 2  # left + right boundaries, each (n_track, 2)
+
+        self.mlp = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, n_waypoints * 2),
+        )
 
     def forward(
         self,
@@ -43,7 +55,12 @@ class MLPPlanner(nn.Module):
         Returns:
             torch.Tensor: future waypoints with shape (b, n_waypoints, 2)
         """
-        raise NotImplementedError
+        b = track_left.shape[0]
+        x = torch.cat([track_left, track_right], dim=1)  
+        x = x.reshape(b, -1)                              
+        out = self.mlp(x)                                 
+        return out.view(b, self.n_waypoints, 2)
+
 
 
 class TransformerPlanner(nn.Module):
